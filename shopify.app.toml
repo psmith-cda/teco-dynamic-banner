@@ -14,7 +14,13 @@ api_version = "2026-10"
 
 [access_scopes]
 # Learn more at https://shopify.dev/docs/apps/tools/cli/configuration#access_scopes
-scopes = "customer_read_customers,read_customers,write_companies,read_orders"
+scopes = "customer_read_customers,read_customers,write_companies,write_orders"
+
+# Copies the checkout checkbox choice onto the order, for the NetSuite sync.
+[order.metafields.app.tax_choice]
+name = "Tax choice"
+type = "single_line_text_field"
+capabilities.cart_to_order_copyable = true
 
 [auth]
 redirect_urls = [

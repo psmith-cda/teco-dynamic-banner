@@ -13,7 +13,7 @@ export const config = {
   appUrl: required('APP_URL').replace(/\/$/, ''), // this server's public URL
   databaseUrl: required('DATABASE_URL'),
   apiVersion: process.env.SHOPIFY_API_VERSION || '2026-10',
-  scopes: process.env.SHOPIFY_SCOPES || 'read_customers,write_companies,read_orders',
+  scopes: process.env.SHOPIFY_SCOPES || 'read_customers,write_companies,write_orders',
   // off: verify and log only, change nothing (default until Avalara confirms).
   // metafield: Option B, write a company metafield.
   // external_id: Option C, not implemented until confirmed.

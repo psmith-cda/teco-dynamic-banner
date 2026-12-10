@@ -1,0 +1,39 @@
+api_version = "2026-10"
+
+[[extensions]]
+name = "Tax choice checkbox"
+handle = "tax-choice-checkbox"
+type = "ui_extension"
+
+# A block: it shows nothing until it's added in the checkout editor,
+# and even then stays hidden until "Show checkbox" is turned on.
+[[extensions.targeting]]
+module = "./src/Checkout.jsx"
+target = "purchase.checkout.block.render"
+
+[extensions.capabilities]
+# Calls the TECO tax choice server on Render.
+network_access = true
+
+# The buyer's choice, saved on the checkout and copied to the order.
+[[extensions.metafields]]
+namespace = "$app"
+key = "tax_choice"
+
+[extensions.settings]
+  [[extensions.settings.fields]]
+  key = "show_checkbox"
+  type = "boolean"
+  name = "Show checkbox"
+  description = "Off by default. Only shown to B2B buyers."
+
+  [[extensions.settings.fields]]
+  key = "label"
+  type = "single_line_text_field"
+  name = "Checkbox label"
+  description = "Leave blank for: Purchase for internal use (taxable)"
+
+  [[extensions.settings.fields]]
+  key = "help_text"
+  type = "multi_line_text_field"
+  name = "Help text (optional)"
