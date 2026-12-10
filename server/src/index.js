@@ -1,0 +1,150 @@
+import http from 'node:http';
+import {config} from './config.js';
+import {migrate, saveToken, logEvent} from './db.js';
+import {verifySessionToken, verifyWebhook, verifyOAuthQuery, makeState, checkState} from './security.js';
+import {customerBelongsToCompany, setCompanyOverride} from './shopify.js';
+
+const COMPANY_GID = /^gid:\/\/shopify\/Company\/\d+$/;
+const CORS = {
+  // Checkout extensions run in a sandbox with no fixed origin; requests are
+  // authenticated by the session token instead.
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+};
+
+function send(res, status, body, headers = {}) {
+  const isJson = typeof body !== 'string';
+  res.writeHead(status, {'Content-Type': isJson ? 'application/json' : 'text/html; charset=utf-8', ...headers});
+  res.end(isJson ? JSON.stringify(body) : body);
+}
+
+function readBody(req, limit = 1_000_000) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > limit) { reject(new Error('body too large')); req.destroy(); }
+      else chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+// --- One-time store approval (OAuth authorization code grant) ---------------
+
+function startAuth(res) {
+  const params = new URLSearchParams({
+    client_id: config.apiKey,
+    scope: config.scopes,
+    redirect_uri: `${config.appUrl}/auth/callback`,
+    state: makeState(config.apiSecret),
+  });
+  res.writeHead(302, {Location: `https://${config.shop}/admin/oauth/authorize?${params}`});
+  res.end();
+}
+
+async function finishAuth(url, res) {
+  const q = url.searchParams;
+  if (q.get('shop') !== config.shop) return send(res, 400, 'Unknown store.');
+  if (!verifyOAuthQuery(q, config.apiSecret)) return send(res, 400, 'Invalid signature.');
+  if (!checkState(q.get('state'), config.apiSecret)) return send(res, 400, 'Link expired. Open /auth again.');
+  const tokenRes = await fetch(`https://${config.shop}/admin/oauth/access_token`, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({client_id: config.apiKey, client_secret: config.apiSecret, code: q.get('code')}),
+  });
+  if (!tokenRes.ok) return send(res, 502, 'Shopify did not issue a token. Try again.');
+  const {access_token: accessToken, scope} = await tokenRes.json();
+  await saveToken(config.shop, accessToken, scope);
+  console.log(`Store connected with scopes: ${scope}`);
+  send(res, 200, `<p>Connected to ${config.shop}. You can close this page.</p>`);
+}
+
+// --- Checkout checkbox -------------------------------------------------------
+
+async function taxChoice(req, res) {
+  const auth = req.headers.authorization || '';
+  let claims;
+  try {
+    claims = verifySessionToken(auth.replace(/^Bearer\s+/i, ''), config);
+  } catch (err) {
+    return send(res, 401, {ok: false, error: 'unauthorized'}, CORS);
+  }
+  if (!claims.sub) return send(res, 401, {ok: false, error: 'login_required'}, CORS);
+
+  let body;
+  try {
+    body = JSON.parse((await readBody(req, 10_000)).toString() || '{}');
+  } catch {
+    return send(res, 400, {ok: false, error: 'bad_request'}, CORS);
+  }
+  const {companyId, taxable} = body;
+  if (!COMPANY_GID.test(companyId || '') || typeof taxable !== 'boolean') {
+    return send(res, 400, {ok: false, error: 'bad_request'}, CORS);
+  }
+
+  const customerId = claims.sub;
+  if (!(await customerBelongsToCompany(customerId, companyId))) {
+    await logEvent({event: 'choice', customerId, companyId, taxable, mode: config.taxMode, applied: false, detail: 'not a contact of this company'});
+    return send(res, 403, {ok: false, error: 'forbidden'}, CORS);
+  }
+
+  let applied = false;
+  if (config.taxMode === 'metafield') {
+    await setCompanyOverride(companyId, taxable);
+    applied = true;
+  } else if (config.taxMode !== 'off') {
+    await logEvent({event: 'choice', customerId, companyId, taxable, mode: config.taxMode, applied: false, detail: 'mode not implemented'});
+    return send(res, 501, {ok: false, error: 'mode_not_implemented'}, CORS);
+  }
+  await logEvent({event: 'choice', customerId, companyId, taxable, mode: config.taxMode, applied});
+  send(res, 200, {ok: true, mode: config.taxMode, applied}, CORS);
+}
+
+// --- Reset after each order -------------------------------------------------
+
+async function ordersCreate(req, res) {
+  const raw = await readBody(req);
+  if (!verifyWebhook(raw, req.headers['x-shopify-hmac-sha256'], config.apiSecret)) {
+    return send(res, 401, {ok: false});
+  }
+  send(res, 200, {ok: true}); // acknowledge fast; Shopify retries slow webhooks
+  const order = JSON.parse(raw.toString());
+  const companyNumericId = order.company?.id;
+  if (!companyNumericId) return;
+  const companyId = `gid://shopify/Company/${companyNumericId}`;
+  const orderId = order.admin_graphql_api_id;
+  try {
+    if (config.taxMode === 'metafield') await setCompanyOverride(companyId, false);
+    await logEvent({event: 'reset', companyId, orderId, mode: config.taxMode, applied: config.taxMode === 'metafield'});
+  } catch (err) {
+    console.error(`Reset failed for ${companyId} after ${orderId}: ${err.message}`);
+    await logEvent({event: 'reset', companyId, orderId, mode: config.taxMode, applied: false, detail: err.message}).catch(() => {});
+  }
+}
+
+// --- Router -------------------------------------------------------------------
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, config.appUrl);
+  try {
+    if (req.method === 'GET' && url.pathname === '/health') return send(res, 200, {ok: true, mode: config.taxMode});
+    if (req.method === 'GET' && url.pathname === '/auth') return startAuth(res);
+    if (req.method === 'GET' && url.pathname === '/auth/callback') return await finishAuth(url, res);
+    if (url.pathname === '/api/tax-choice') {
+      if (req.method === 'OPTIONS') { res.writeHead(204, CORS); return res.end(); }
+      if (req.method === 'POST') return await taxChoice(req, res);
+    }
+    if (req.method === 'POST' && url.pathname === '/webhooks/orders-create') return await ordersCreate(req, res);
+    send(res, 404, {ok: false, error: 'not_found'});
+  } catch (err) {
+    console.error(`${req.method} ${url.pathname} failed: ${err.message}`);
+    if (!res.headersSent) send(res, 500, {ok: false, error: 'server_error'}, url.pathname.startsWith('/api/') ? CORS : {});
+  }
+});
+
+await migrate();
+server.listen(config.port, () => console.log(`Listening on ${config.port}, TAX_MODE=${config.taxMode}`));
