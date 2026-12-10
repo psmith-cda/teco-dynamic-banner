@@ -1,0 +1,102 @@
+api_version = "2026-10"
+
+[[extensions]]
+name = "Dynamic Banner"
+handle = "dynamic-banner"
+uid = "91bd8cf6-b9a8-692c-db3f-eaafcd24dd57c2590c96"
+type = "ui_extension"
+
+# One block, three placements. Each placement is configured separately
+# in Settings > Customer accounts > Customize.
+[[extensions.targeting]]
+module = "./src/ProfileBanner.jsx"
+target = "customer-account.profile.block.render"
+
+[[extensions.targeting]]
+module = "./src/OrderStatusBanner.jsx"
+target = "customer-account.order-status.block.render"
+
+[[extensions.targeting]]
+module = "./src/OrderIndexBanner.jsx"
+target = "customer-account.order-index.block.render"
+
+[extensions.capabilities]
+# Lets the block query the Customer Account API for the customer's first name.
+api_access = true
+
+[extensions.settings]
+  [[extensions.settings.fields]]
+  key = "enabled"
+  type = "boolean"
+  name = "Show banner"
+
+  [[extensions.settings.fields]]
+  key = "tone"
+  type = "single_line_text_field"
+  name = "Style"
+  description = "info, success, warning or critical"
+    [[extensions.settings.fields.validations]]
+    name = "choices"
+    value = '["info", "success", "warning", "critical"]'
+
+  [[extensions.settings.fields]]
+  key = "heading"
+  type = "single_line_text_field"
+  name = "Heading"
+  description = "Supports {first_name} and, on order status, {order_name}"
+
+  [[extensions.settings.fields]]
+  key = "message"
+  type = "multi_line_text_field"
+  name = "Message"
+  description = "Supports {first_name} and, on order status, {order_name}"
+
+  [[extensions.settings.fields]]
+  key = "cta_label"
+  type = "single_line_text_field"
+  name = "Button label"
+
+  [[extensions.settings.fields]]
+  key = "cta_url"
+  type = "single_line_text_field"
+  name = "Button link"
+  description = "Full https:// URL"
+
+  [[extensions.settings.fields]]
+  key = "dismissible"
+  type = "boolean"
+  name = "Let customers dismiss it"
+
+  [[extensions.settings.fields]]
+  key = "starts_at"
+  type = "date_time"
+  name = "Start showing (optional)"
+
+  [[extensions.settings.fields]]
+  key = "ends_at"
+  type = "date_time"
+  name = "Stop showing (optional)"
+
+  [[extensions.settings.fields]]
+  key = "show_tags"
+  type = "single_line_text_field"
+  name = "Only show to customers tagged"
+  description = "Comma-separated, e.g. VIP, Wholesale. Shows if the customer has any of these. Leave blank for everyone."
+
+  [[extensions.settings.fields]]
+  key = "hide_tags"
+  type = "single_line_text_field"
+  name = "Hide from customers tagged"
+  description = "Comma-separated. Overrides the list above."
+
+  [[extensions.settings.fields]]
+  key = "login_prompt_off"
+  type = "boolean"
+  name = "Don't ask email-link visitors to log in"
+  description = "Order status only. By default, visitors who opened an order email without logging in see a login prompt instead of a tag-limited banner."
+
+  [[extensions.settings.fields]]
+  key = "login_prompt_text"
+  type = "single_line_text_field"
+  name = "Login prompt text"
+  description = "Leave blank for: Log in to see offers for your account."

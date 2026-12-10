@@ -1,0 +1,14 @@
+{
+  "name": "teco-dynamic-banner",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "shopify app dev",
+    "deploy": "shopify app deploy",
+    "info": "shopify app info"
+  },
+  "workspaces": ["extensions/*"],
+  "devDependencies": {
+    "@shopify/cli": "latest"
+  }
+}
