@@ -8,12 +8,19 @@ name = "TECO Dynamic Banner"
 [webhooks]
 api_version = "2026-10"
 
+  [[webhooks.subscriptions]]
+  topics = [ "orders/create" ]
+  uri = "https://teco-tax-choice.onrender.com/webhooks/orders-create"
+
 [access_scopes]
 # Learn more at https://shopify.dev/docs/apps/tools/cli/configuration#access_scopes
-scopes = "customer_read_customers"
+scopes = "customer_read_customers,read_customers,write_companies,read_orders"
 
 [auth]
-redirect_urls = [ "https://shopify.dev/apps/default-app-home/api/auth" ]
+redirect_urls = [
+  "https://shopify.dev/apps/default-app-home/api/auth",
+  "https://teco-tax-choice.onrender.com/auth/callback"
+]
 
 [build]
 automatically_update_urls_on_dev = true
