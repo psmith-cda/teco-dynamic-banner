@@ -3,6 +3,7 @@ api_version = "2026-10"
 [[extensions]]
 name = "Tax choice checkbox"
 handle = "tax-choice-checkbox"
+uid = "32da3ba5-42da-2d30-66a7-5abcff0ebc0626ae4c8f"
 type = "ui_extension"
 
 # A block: it shows nothing until it's added in the checkout editor,
