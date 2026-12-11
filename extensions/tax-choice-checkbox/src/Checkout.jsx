@@ -48,7 +48,8 @@ async function saveOnCheckout(taxable) {
 
 function TaxChoice() {
   const s = shopify.settings.value || {};
-  const company = shopify.purchasingCompany?.value?.company;
+  // Only present for B2B buyers, and only with protected customer data access.
+  const company = shopify.buyerIdentity?.purchasingCompany?.value?.company;
   const [checked, setChecked] = useState(savedChoice);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
