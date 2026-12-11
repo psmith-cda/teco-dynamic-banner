@@ -1,6 +1,6 @@
 import '@shopify/ui-extensions/preact';
 import {render} from 'preact';
-import {useState} from 'preact/hooks';
+import {useEffect, useState} from 'preact/hooks';
 
 const SERVER = 'https://teco-tax-choice.onrender.com/api/tax-choice';
 const NAMESPACE = '$app';
@@ -29,6 +29,12 @@ async function tellServer(companyId, taxable) {
   if (!res.ok || !body.ok) throw new Error(body.error || `HTTP ${res.status}`);
 }
 
+function errorMessage(err) {
+  return err?.message === 'no_external_id'
+    ? "Tax choice isn't available for your account yet. Please contact us."
+    : "We couldn't save your tax choice. Please try again.";
+}
+
 // Saving the choice on the checkout also copies it onto the order (for NetSuite)
 // and makes checkout recalculate tax.
 async function saveOnCheckout(taxable) {
@@ -46,9 +52,22 @@ function TaxChoice() {
   const [checked, setChecked] = useState(savedChoice);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const visible = s.show_checkbox === true && Boolean(company);
+
+  // Coming back to a checkout with the box already ticked: tell the server
+  // again, since an unused tick is undone after a time limit. If that fails,
+  // untick so the box never says "taxable" when it isn't.
+  useEffect(() => {
+    if (!visible || !savedChoice()) return;
+    tellServer(company.id, true).catch(async (err) => {
+      setChecked(false);
+      setError(errorMessage(err));
+      await saveOnCheckout(false).catch(() => {});
+    });
+  }, [visible, company?.id]);
 
   // Hidden unless switched on, and only for B2B buyers.
-  if (s.show_checkbox !== true || !company) return null;
+  if (!visible) return null;
 
   const onChange = async (event) => {
     const taxable = event.currentTarget.checked;
@@ -58,9 +77,9 @@ function TaxChoice() {
     try {
       await tellServer(company.id, taxable);
       await saveOnCheckout(taxable);
-    } catch {
+    } catch (err) {
       setChecked(!taxable);
-      setError("We couldn't save your tax choice. Please try again.");
+      setError(errorMessage(err));
     } finally {
       setSaving(false);
     }

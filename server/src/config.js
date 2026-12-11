@@ -16,9 +16,16 @@ export const config = {
   scopes: process.env.SHOPIFY_SCOPES || 'read_customers,write_companies,write_orders',
   // off: verify and log only, change nothing (default until Avalara confirms).
   // metafield: Option B, write a company metafield.
-  // external_id: Option C, not implemented until confirmed.
+  // external_id: Option C, temporarily change the company's external ID to
+  //   TAXABLE-<original ID> so Avalara finds no exemption certificate.
   taxMode: process.env.TAX_MODE || 'off',
   metafieldNamespace: process.env.TAX_METAFIELD_NAMESPACE || 'tax',
   metafieldKey: process.env.TAX_METAFIELD_KEY || 'override',
   taxableValue: process.env.TAX_TAXABLE_VALUE || 'Taxable',
+  // external_id mode settings.
+  externalIdPrefix: process.env.TAX_EXTERNAL_ID_PREFIX || 'TAXABLE-',
+  backupNamespace: process.env.TAX_BACKUP_NAMESPACE || 'custom',
+  backupKey: process.env.TAX_BACKUP_KEY || 'original_external_id',
+  // A ticked box that never turns into an order is undone after this long.
+  swapTtlMinutes: Number(process.env.TAX_SWAP_TTL_MINUTES || 60),
 };

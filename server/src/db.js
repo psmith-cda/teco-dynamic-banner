@@ -14,7 +14,7 @@ export async function migrate() {
     CREATE TABLE IF NOT EXISTS tax_choice_log (
       id BIGSERIAL PRIMARY KEY,
       at TIMESTAMPTZ NOT NULL DEFAULT now(),
-      event TEXT NOT NULL,          -- choice | reset
+      event TEXT NOT NULL,          -- choice | reset | expire
       customer_id TEXT,
       company_id TEXT,
       order_id TEXT,
@@ -22,6 +22,14 @@ export async function migrate() {
       mode TEXT NOT NULL,
       applied BOOLEAN NOT NULL,
       detail TEXT
+    );
+    -- Buyers who currently have the taxable box ticked, per company. The
+    -- company's real external ID is put back only when none are left.
+    CREATE TABLE IF NOT EXISTS tax_swaps (
+      company_id TEXT NOT NULL,
+      customer_id TEXT NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (company_id, customer_id)
     );
   `);
 }
@@ -46,4 +54,47 @@ export async function logEvent(entry) {
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
     [event, customerId ?? null, companyId ?? null, orderId ?? null, taxable ?? null, mode, applied, detail ?? null],
   );
+}
+
+/**
+ * Runs fn while holding a per-company lock, so two buyers of the same company
+ * can't change its external ID at the same moment. fn gets helpers for the
+ * tax_swaps table that run in the same transaction.
+ */
+export async function withCompanyLock(companyId, fn) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [companyId]);
+    const tx = {
+      addPending: (customerId) => client.query(
+        `INSERT INTO tax_swaps (company_id, customer_id) VALUES ($1, $2)
+         ON CONFLICT (company_id, customer_id) DO UPDATE SET updated_at = now()`,
+        [companyId, customerId],
+      ),
+      removePending: (customerId) => client.query(
+        'DELETE FROM tax_swaps WHERE company_id = $1 AND customer_id = $2', [companyId, customerId],
+      ),
+      countPending: async () => Number((await client.query(
+        'SELECT count(*) FROM tax_swaps WHERE company_id = $1', [companyId],
+      )).rows[0].count),
+    };
+    const result = await fn(tx);
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+/** Deletes ticks older than ttlMinutes and returns the companies they were for. */
+export async function expirePending(ttlMinutes) {
+  const {rows} = await pool.query(
+    `DELETE FROM tax_swaps WHERE updated_at < now() - make_interval(mins => $1) RETURNING company_id`,
+    [ttlMinutes],
+  );
+  return [...new Set(rows.map((r) => r.company_id))];
 }

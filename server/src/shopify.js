@@ -42,3 +42,36 @@ export async function setCompanyOverride(companyId, taxable) {
     if (errors.length) throw new Error(`metafieldsDelete: ${JSON.stringify(errors)}`);
   }
 }
+
+/** The company's external ID and the backup copy in the company metafield. */
+export async function getCompanyIds(companyId) {
+  const data = await adminGraphql(
+    `query($id: ID!, $ns: String!, $key: String!) {
+      company(id: $id) { externalId metafield(namespace: $ns, key: $key) { value } }
+    }`,
+    {id: companyId, ns: config.backupNamespace, key: config.backupKey},
+  );
+  if (!data.company) throw new Error(`Company not found: ${companyId}`);
+  return {externalId: data.company.externalId || null, backup: data.company.metafield?.value || null};
+}
+
+export async function setCompanyBackup(companyId, value) {
+  const data = await adminGraphql(
+    `mutation($m: [MetafieldsSetInput!]!) { metafieldsSet(metafields: $m) { userErrors { field message } } }`,
+    {m: [{ownerId: companyId, namespace: config.backupNamespace, key: config.backupKey,
+      type: 'single_line_text_field', value}]},
+  );
+  const errors = data.metafieldsSet.userErrors;
+  if (errors.length) throw new Error(`metafieldsSet: ${JSON.stringify(errors)}`);
+}
+
+export async function setCompanyExternalId(companyId, externalId) {
+  const data = await adminGraphql(
+    `mutation($id: ID!, $input: CompanyInput!) {
+      companyUpdate(companyId: $id, input: $input) { userErrors { field message code } }
+    }`,
+    {id: companyId, input: {externalId}},
+  );
+  const errors = data.companyUpdate.userErrors;
+  if (errors.length) throw new Error(`companyUpdate: ${JSON.stringify(errors)}`);
+}

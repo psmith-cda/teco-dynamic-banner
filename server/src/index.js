@@ -1,8 +1,22 @@
 import http from 'node:http';
 import {config} from './config.js';
-import {migrate, saveToken, logEvent} from './db.js';
+import {migrate, saveToken, logEvent, withCompanyLock, expirePending} from './db.js';
 import {verifySessionToken, verifyWebhook, verifyOAuthQuery, makeState, checkState} from './security.js';
-import {customerBelongsToCompany, setCompanyOverride} from './shopify.js';
+import {
+  customerBelongsToCompany, setCompanyOverride, getCompanyIds, setCompanyBackup, setCompanyExternalId,
+} from './shopify.js';
+import {createExternalIdSwitch, SwitchError} from './externalId.js';
+
+const externalIdSwitch = createExternalIdSwitch({
+  shopify: {getCompanyIds, setCompanyBackup, setCompanyExternalId},
+  store: {withCompanyLock, expirePending},
+  prefix: config.externalIdPrefix,
+});
+
+// Short text for the log's detail column.
+const describe = (r) => r.waitingOnOtherBuyers
+  ? 'another buyer still has the box ticked; ID left as is'
+  : [r.changed ? `${r.previous} -> ${r.externalId}` : `unchanged (${r.externalId})`, r.note].filter(Boolean).join('; ');
 
 const COMPANY_GID = /^gid:\/\/shopify\/Company\/\d+$/;
 const CORS = {
@@ -93,14 +107,25 @@ async function taxChoice(req, res) {
   }
 
   let applied = false;
+  let detail;
   if (config.taxMode === 'metafield') {
     await setCompanyOverride(companyId, taxable);
     applied = true;
+  } else if (config.taxMode === 'external_id') {
+    try {
+      const result = await externalIdSwitch.choose(companyId, customerId, taxable);
+      applied = result.changed;
+      detail = describe(result);
+    } catch (err) {
+      await logEvent({event: 'choice', customerId, companyId, taxable, mode: config.taxMode, applied: false, detail: err.message});
+      if (err instanceof SwitchError) return send(res, 409, {ok: false, error: err.code}, CORS);
+      throw err;
+    }
   } else if (config.taxMode !== 'off') {
-    await logEvent({event: 'choice', customerId, companyId, taxable, mode: config.taxMode, applied: false, detail: 'mode not implemented'});
+    await logEvent({event: 'choice', customerId, companyId, taxable, mode: config.taxMode, applied: false, detail: 'unknown mode'});
     return send(res, 501, {ok: false, error: 'mode_not_implemented'}, CORS);
   }
-  await logEvent({event: 'choice', customerId, companyId, taxable, mode: config.taxMode, applied});
+  await logEvent({event: 'choice', customerId, companyId, taxable, mode: config.taxMode, applied, detail});
   send(res, 200, {ok: true, mode: config.taxMode, applied}, CORS);
 }
 
@@ -117,9 +142,19 @@ async function ordersCreate(req, res) {
   if (!companyNumericId) return;
   const companyId = `gid://shopify/Company/${companyNumericId}`;
   const orderId = order.admin_graphql_api_id;
+  const customerId = order.customer?.admin_graphql_api_id || null;
   try {
-    if (config.taxMode === 'metafield') await setCompanyOverride(companyId, false);
-    await logEvent({event: 'reset', companyId, orderId, mode: config.taxMode, applied: config.taxMode === 'metafield'});
+    let applied = false;
+    let detail;
+    if (config.taxMode === 'metafield') {
+      await setCompanyOverride(companyId, false);
+      applied = true;
+    } else if (config.taxMode === 'external_id') {
+      const result = await externalIdSwitch.orderPlaced(companyId, customerId);
+      applied = result.changed;
+      detail = describe(result);
+    }
+    await logEvent({event: 'reset', customerId, companyId, orderId, mode: config.taxMode, applied, detail});
   } catch (err) {
     console.error(`Reset failed for ${companyId} after ${orderId}: ${err.message}`);
     await logEvent({event: 'reset', companyId, orderId, mode: config.taxMode, applied: false, detail: err.message}).catch(() => {});
@@ -146,5 +181,22 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+// --- Safety reset for abandoned checkouts -----------------------------------
+
+async function expireAbandoned() {
+  if (config.taxMode !== 'external_id') return;
+  try {
+    for (const r of await externalIdSwitch.expire(config.swapTtlMinutes)) {
+      if (r.error) console.error(`Expiry restore failed for ${r.companyId}: ${r.error}`);
+      await logEvent({event: 'expire', companyId: r.companyId, mode: config.taxMode,
+        applied: Boolean(r.changed), detail: r.error || describe(r)});
+    }
+  } catch (err) {
+    console.error(`Expiry sweep failed: ${err.message}`);
+  }
+}
+
 await migrate();
 server.listen(config.port, () => console.log(`Listening on ${config.port}, TAX_MODE=${config.taxMode}`));
+setInterval(expireAbandoned, 5 * 60 * 1000);
+expireAbandoned();
