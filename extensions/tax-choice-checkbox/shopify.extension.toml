@@ -38,3 +38,9 @@ key = "tax_choice"
   key = "help_text"
   type = "multi_line_text_field"
   name = "Help text (optional)"
+
+  [[extensions.settings.fields]]
+  key = "only_company_ids"
+  type = "single_line_text_field"
+  name = "Only show to company IDs (testing)"
+  description = "Shopify company IDs, comma separated, e.g. 664338564. Leave blank to show to every B2B buyer."

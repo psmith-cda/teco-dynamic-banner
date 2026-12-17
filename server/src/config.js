@@ -28,4 +28,7 @@ export const config = {
   backupKey: process.env.TAX_BACKUP_KEY || 'original_external_id',
   // A ticked box that never turns into an order is undone after this long.
   swapTtlMinutes: Number(process.env.TAX_SWAP_TTL_MINUTES || 60),
+  // For testing: only act on these companies (numeric IDs or GIDs, comma
+  // separated). Leave unset to act on every company.
+  testCompanyIds: process.env.TAX_TEST_COMPANY_IDS || '',
 };

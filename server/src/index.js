@@ -6,6 +6,9 @@ import {
   customerBelongsToCompany, setCompanyOverride, getCompanyIds, setCompanyBackup, setCompanyExternalId,
 } from './shopify.js';
 import {createExternalIdSwitch, SwitchError} from './externalId.js';
+import {makeScope} from './scope.js';
+
+const scope = makeScope(config.testCompanyIds);
 
 const externalIdSwitch = createExternalIdSwitch({
   shopify: {getCompanyIds, setCompanyBackup, setCompanyExternalId},
@@ -106,6 +109,11 @@ async function taxChoice(req, res) {
     return send(res, 403, {ok: false, error: 'forbidden'}, CORS);
   }
 
+  if (!scope.includes(companyId)) {
+    await logEvent({event: 'choice', customerId, companyId, taxable, mode: config.taxMode, applied: false, detail: 'not in TAX_TEST_COMPANY_IDS'});
+    return send(res, 409, {ok: false, error: 'not_enabled'}, CORS);
+  }
+
   let applied = false;
   let detail;
   if (config.taxMode === 'metafield') {
@@ -141,6 +149,7 @@ async function ordersCreate(req, res) {
   const companyNumericId = order.company?.id;
   if (!companyNumericId) return;
   const companyId = `gid://shopify/Company/${companyNumericId}`;
+  if (!scope.includes(companyId)) return; // testing: leave other companies alone
   const orderId = order.admin_graphql_api_id;
   const customerId = order.customer?.admin_graphql_api_id || null;
   try {
@@ -166,7 +175,9 @@ async function ordersCreate(req, res) {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, config.appUrl);
   try {
-    if (req.method === 'GET' && url.pathname === '/health') return send(res, 200, {ok: true, mode: config.taxMode});
+    if (req.method === 'GET' && url.pathname === '/health') {
+      return send(res, 200, {ok: true, mode: config.taxMode, testCompanies: scope.limited ? scope.ids.size : 'all'});
+    }
     if (req.method === 'GET' && url.pathname === '/auth') return startAuth(res);
     if (req.method === 'GET' && url.pathname === '/auth/callback') return await finishAuth(url, res);
     if (url.pathname === '/api/tax-choice') {
@@ -197,6 +208,8 @@ async function expireAbandoned() {
 }
 
 await migrate();
-server.listen(config.port, () => console.log(`Listening on ${config.port}, TAX_MODE=${config.taxMode}`));
+server.listen(config.port, () => console.log(
+  `Listening on ${config.port}, TAX_MODE=${config.taxMode}, companies: ${scope.limited ? [...scope.ids].join(', ') : 'all'}`,
+));
 setInterval(expireAbandoned, 5 * 60 * 1000);
 expireAbandoned();

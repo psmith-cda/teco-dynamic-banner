@@ -29,8 +29,15 @@ async function tellServer(companyId, taxable) {
   if (!res.ok || !body.ok) throw new Error(body.error || `HTTP ${res.status}`);
 }
 
+// "Only show to company IDs" setting: numeric IDs or GIDs, comma separated.
+function companyAllowed(setting, companyId) {
+  const ids = String(setting || '').split(/[\s,]+/).filter(Boolean)
+    .map((s) => (/^\d+$/.test(s) ? `gid://shopify/Company/${s}` : s));
+  return ids.length === 0 || ids.includes(companyId);
+}
+
 function errorMessage(err) {
-  return err?.message === 'no_external_id'
+  return ['no_external_id', 'not_enabled'].includes(err?.message)
     ? "Tax choice isn't available for your account yet. Please contact us."
     : "We couldn't save your tax choice. Please try again.";
 }
@@ -53,7 +60,7 @@ function TaxChoice() {
   const [checked, setChecked] = useState(savedChoice);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const visible = s.show_checkbox === true && Boolean(company);
+  const visible = s.show_checkbox === true && Boolean(company) && companyAllowed(s.only_company_ids, company.id);
 
   // Coming back to a checkout with the box already ticked: tell the server
   // again, since an unused tick is undone after a time limit. If that fails,
